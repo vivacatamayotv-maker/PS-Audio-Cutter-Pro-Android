@@ -33,6 +33,15 @@ progress{width:100%;height:20px;accent-color:#d5af58}.status{min-height:40px;col
 <label>Duración por fragmento (segundos)</label><input id="seconds" type="number" min="1" step="1" value="60">
 <button id="byTime">Dividir por tiempo en MP3</button>
 <p class="muted">Los fragmentos se guardarán en un ZIP con archivos MP3 numerados.</p></section>
+<section class="card"><h2>4. Preparar para Google Pinpoint</h2>
+<p class="muted">Divide grabaciones largas en MP3 numerados y añade una hoja CSV con los tiempos originales de cada corte. Pinpoint admite hasta 2 horas por archivo; recomendamos segmentos más cortos para organizar entrevistas.</p>
+<label>Duración de cada fragmento</label>
+<select id="pinMinutes"><option value="15">15 minutos</option><option value="30" selected>30 minutos · recomendado</option><option value="45">45 minutos</option><option value="60">60 minutos</option><option value="90">90 minutos</option><option value="110">110 minutos</option></select>
+<label>Solapamiento entre fragmentos</label>
+<select id="pinOverlap"><option value="0">Sin solapamiento</option><option value="2" selected>2 segundos</option><option value="5">5 segundos</option></select>
+<p class="muted">El solapamiento repite unos segundos al comienzo del siguiente fragmento. Si unes las transcripciones, elimina el texto duplicado.</p>
+<button id="pinpoint">Preparar ZIP de MP3 para Pinpoint</button>
+<small>Se genera un ZIP local con los MP3 y un índice CSV. La subida a Pinpoint es manual.</small></section>
 <section class="card"><h2>4. Reducir silencios</h2>
 <label>Umbral de silencio (dBFS)</label><select id="threshold">
 <option value="-40">Conservador · -40 dB</option><option value="-35">Normal · -35 dB</option><option value="-28">Agresivo · -28 dB</option></select>
@@ -172,6 +181,43 @@ async function split(kind){await task(async()=>{
   await save(zipFiles(items),baseName+'_'+n+'_partes_mp3.zip');
 })}
 $('byParts').onclick=()=>split('parts');$('byTime').onclick=()=>split('time');
+function timestamp(sec){
+  const n=Math.floor(Math.max(0,sec));
+  return String(Math.floor(n/3600)).padStart(2,'0')+':'+String(Math.floor(n%3600/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+}
+$('pinpoint').onclick=()=>task(async()=>{
+  const minutes=Number($('pinMinutes').value),overlap=Number($('pinOverlap').value);
+  const span=minutes*60;
+  if(!(span>0&&span<=6600&&overlap>=0&&overlap<span))throw Error('Configuración de fragmentos inválida');
+  const count=Math.ceil(duration()/span);
+  if(count<1||count>100)throw Error('Se admiten hasta 100 fragmentos por operación.');
+  const entries=[],rows=['archivo,inicio_original,fin_original,duracion_segundos,solapamiento_segundos'];
+  for(let i=0;i<count;i++){
+    const nominalStart=i*span;
+    const start=Math.max(0,nominalStart-(i===0?0:overlap));
+    const end=Math.min(duration(),(i+1)*span);
+    const name=baseName+'_Pinpoint_'+String(i+1).padStart(3,'0')+'.mp3';
+    note('Preparando Pinpoint: parte '+(i+1)+' de '+count+' ('+timestamp(start)+' a '+timestamp(end)+')');
+    const blob=await encode(start,end);
+    entries.push({name,bytes:new Uint8Array(await blob.arrayBuffer())});
+    rows.push([name,timestamp(start),timestamp(end),(end-start).toFixed(2),(i===0?0:overlap)].join(','));
+    $('progress').value=Math.round((i+1)*100/count);
+    await sleep();
+  }
+  const csv='\uFEFF'+rows.join('\r\n')+'\r\n';
+  entries.push({name:'INDICE_Pinpoint.csv',bytes:new TextEncoder().encode(csv)});
+  const instructions='PREPARADO PARA GOOGLE PINPOINT\r\n'+
+    '1. Extrae los MP3 del ZIP.\r\n'+
+    '2. Abre https://journaliststudio.google.com/pinpoint/ y entra en tu coleccion.\r\n'+
+    '3. Sube los MP3 consecutivos para transcribirlos.\r\n'+
+    '4. Consulta INDICE_Pinpoint.csv para recuperar el minuto original.\r\n'+
+    '5. Si activaste solapamiento, elimina texto duplicado entre transcripciones.\r\n'+
+    'Cada archivo conserva el orden de la grabacion; no se elimina ningun silencio en este modo.\r\n';
+  entries.push({name:'LEEME_Pinpoint.txt',bytes:new TextEncoder().encode(instructions)});
+  note('Empaquetando '+count+' MP3 y el indice...');
+  await save(zipFiles(entries),baseName+'_Pinpoint_'+count+'_partes.zip');
+});
+
 $('clean').onclick=()=>task(async()=>{
   const sr=src.sampleRate,hop=Math.round(sr*.02),threshold=Math.pow(10,Number($('threshold').value)/20);
   const minFrames=Math.max(1,Math.round(Number($('minimum').value)/.02)),active=[];

@@ -35,6 +35,21 @@ jobs:
             https://raw.githubusercontent.com/zhuker/lamejs/master/lame.min.js \
             -o app/src/main/assets/lame.min.js
           test "$(wc -c < app/src/main/assets/lame.min.js)" -gt 100000
+          grep -q 'Mp3Encoder' app/src/main/assets/lame.min.js
+      - name: Validar JavaScript del editor offline
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          html = pathlib.Path("app/src/main/assets/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r'<script(?:\\s+[^>]*)?>(.*?)</script>', html, re.S | re.I)
+          if not scripts:
+              raise SystemExit("Falta el script principal del editor")
+          pathlib.Path("/tmp/ps-audio-cutter-editor.js").write_text("\\n".join(scripts), encoding="utf-8")
+          assert 'AndroidBridge' in html, "Falta integración AndroidBridge"
+          assert 'lame.min.js' in html, "Falta el codificador MP3"
+          PY
+          node --check /tmp/ps-audio-cutter-editor.js
       - name: Compilar Kotlin y generar APK
         shell: bash
         run: |
